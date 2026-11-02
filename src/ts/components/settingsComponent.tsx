@@ -18,6 +18,7 @@ import
 	Navigation,
 	Dropdown,
 	ButtonItem,
+	DialogButton,
 } from "@decky/ui";
 import { useEmuchievementsState } from "../hooks/achievementsContext";
 import { toaster } from "@decky/api";
@@ -141,11 +142,14 @@ const RetroAchievementsSettings: VFC = () =>
 	}}>
 		<PanelSection title={t("settingsRetroAchievements")}>
 			<PanelSectionRow>
-				<Field label={t("settingsInstructions")}>
-					<Markdown>
-						{t("settingsInstructionsMD")}
-					</Markdown>
-				</Field>
+				{/* paddingBottom keeps a little space between this box and the Username field. */}
+				<div style={{ paddingBottom: '12px' }}>
+					<Field label={t("settingsInstructions")}>
+						<Markdown>
+							{t("settingsInstructionsMD")}
+						</Markdown>
+					</Field>
+				</div>
 			</PanelSectionRow>
 
 			<PanelSectionRow>
@@ -291,6 +295,41 @@ const CustomIdsOverrides: VFC = () => {
 		}]);
 	}
 
+	const onRescan = async (index: number, appIdStr: string | undefined) => {
+		if (!appIdStr) {
+			return;
+		}
+
+		const appId = Number.parseInt(appIdStr, 10);
+		if (Number.isNaN(appId)) {
+			return;
+		}
+
+		const { managers: { achievementManager } } = emuchievementsState;
+
+		achievementManager.clearCacheForAppId(appId);
+
+		try {
+			await achievementManager.getAchievementsForGame(appId);
+		} catch (e) {
+			// A rescan failing (e.g. RetroAchievements being rate-limited) shouldn't
+			// crash the settings page - just report it below like a "not found".
+		}
+
+		const updated = emuchievementsState.settings.data.cache.custom_ids_overrides[appId];
+		const newRows = [...tableRows];
+		newRows[index] = {
+			appId: appIdStr,
+			retroAchievementAppId: updated?.retro_achivement_game_id ? `${updated.retro_achivement_game_id}` : undefined,
+		};
+		setTableRows(newRows);
+
+		toaster.toast({
+			title: t("title"),
+			body: updated?.retro_achivement_game_id ? t("rescanFound") : t("rescanNotFound"),
+		});
+	}
+
 	const t = useTranslations();
 
 	return (
@@ -306,14 +345,21 @@ const CustomIdsOverrides: VFC = () => {
 				<div style={{overflow: 'scroll',height: '100%',}}>
 					<div
 						className="header-row"
-						style={{ gridTemplateColumns: '75% 25%', display: 'grid'}}
+						style={{
+							gridTemplateColumns: '1fr 110px 100px',
+							columnGap: '10px',
+							display: 'grid',
+						}}
 					>
-						<div style={{padding: '10px 10px',textAlign: 'center',fontWeight: 600}}>
+						<div style={{padding: '4px 10px',textAlign: 'center',fontWeight: 600}}>
 							Game
 						</div>
 
-						<div style={{padding: '10px 10px',textAlign: 'center',fontWeight: 600}}>
+						<div style={{padding: '4px 10px',textAlign: 'center',fontWeight: 600}}>
 							RA Id
+						</div>
+
+						<div style={{padding: '4px 10px',textAlign: 'center',fontWeight: 600}}>
 						</div>
 					</div>
 				</div>
@@ -323,8 +369,11 @@ const CustomIdsOverrides: VFC = () => {
 						key={row.appId}
 						flow-children="horizontal"
 						style={{
-							gridTemplateColumns: '75% 25%',
-							padding: '10px 10px 10px 0px',textAlign: 'center',display: 'grid',
+							gridTemplateColumns: '1fr 110px 100px',
+							columnGap: '10px',
+							alignItems: 'center',
+							padding: '4px 0px',
+							display: 'grid',
 						}}
 					>
 						<Dropdown
@@ -334,13 +383,24 @@ const CustomIdsOverrides: VFC = () => {
 						/>
 
 						<TextField
-							style={{ marginLeft: '1rem'}}
 							mustBeNumeric
 							defaultValue={row.retroAchievementAppId}
 							onChange={(e) =>
 								onChangeRetroAchievementsId(idx, e.target.value)
 							}
 						/>
+
+						<DialogButton
+							disabled={!row.appId}
+							onClick={() => void onRescan(idx, row.appId ?? undefined)}
+							style={{
+								minWidth: 0,
+								padding: '10px 8px',
+								fontSize: '13px',
+							}}
+						>
+							{t('settingsCustomIdsOverridesRescan')}
+						</DialogButton>
 					</Focusable>
 				))}
 

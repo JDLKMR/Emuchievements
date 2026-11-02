@@ -3,10 +3,10 @@
 	"settingsGeneral": "Generalități",
 	"settingsGamePage": "Arată în pagina jocului",
 	"settingsStoreCategory": "Adaugă Iconiță Categorie Magazin",
-	"settingsShowAchievementsPrefixes": "Show achievements prefixes",
-	"settingsShowAchievementsPrefixesDescription": "Show or hide prefixes [ACHIEVED] & [NOT ACHIEVED] from achievement name. For some games may need a full Steam Deck restart to actualize changes.",
+	"settingsShowAchievementsPrefixes": "Show Achievement Prefixes",
+	"settingsShowAchievementsPrefixesDescription": "Show or hide [ACHIEVED] & [NOT ACHIEVED] prefixes in achievement names.",
 	"settingsRetroAchievements": "Realizări",
-	"settingsCustomIdsOverrides": "Custom IDs Overrides",
+	"settingsCustomIdsOverrides": "Game IDs",
 	"settingsCustomIdsOverridesSave": "Save",
 	"settingsCustomIdsOverridesAddRow": "Add row",
 	"settingsInstructions": "Instrucţiuni",
@@ -26,5 +26,13 @@
 	"error": "Eroare",
 	"noAchievements": "Nici o realizare găsită",
 	"foundAchievements": "Încărcat %%, Hash: %%",
-	"noLogin": "Nu ești logat! Te rugăm să te autentifici pentru a vedea realizările."
+	"noLogin": "Nu ești logat! Te rugăm să te autentifici pentru a vedea realizările.",
+	"settingsCustomIdsOverridesRescan": "Rescan",
+	"rescanFound": "Found a RetroAchievements match",
+	"rescanNotFound": "No automatic match found - assign an ID manually",
+	"cacheCleared": "Cache cleared - press Refresh to rescan",
+	"scanIncomplete": "%% games couldn't be scanned - press Refresh to retry",
+	"cancel": "Cancel",
+	"achievementCount": "Achievements: %%",
+	"hashLabel": "Hash: %%"
 }

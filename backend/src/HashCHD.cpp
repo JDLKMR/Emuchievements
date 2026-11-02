@@ -218,13 +218,28 @@ static void* rc_hash_handle_chd_open_track(const char* path, uint32_t track)
 	const chd_header* header;
 	metadata_t metadata;
 	uint8_t buffer[32];
+	bool is_flat_image = false;
 
 	chd_error err = chd_open(path, CHD_OPEN_READ, NULL, &file);
 	if (err != CHDERR_NONE)
 		return NULL;
 
 	memset(&metadata, 0, sizeof(metadata));
-	if (!rc_hash_find_chd_track(file, track, &metadata))
+
+	/* DVD-mode CHDs (e.g. PS2/GameCube discs compressed with `chdman createdvd`)
+	 * carry no CDROM_TRACK_METADATA/GDROM_TRACK_METADATA entries at all - the
+	 * whole image is just one continuous run of logical sectors. Probe for a
+	 * track record at index 0 first: if there isn't one, this isn't a CD-style
+	 * CHD at all, so fall back to treating the entire image as a single flat
+	 * track starting at sector 0 instead of failing outright. If metadata does
+	 * exist but the requested track specifically can't be found, that's a real
+	 * "missing track" case on a genuine CD-style CHD, so keep failing as before. */
+	metadata_t probe;
+	if (!rc_hash_get_chd_metadata(file, 0, &probe))
+	{
+		is_flat_image = true;
+	}
+	else if (!rc_hash_find_chd_track(file, track, &metadata))
 	{
 		chd_close(file);
 		return NULL;
@@ -237,17 +252,27 @@ static void* rc_hash_handle_chd_open_track(const char* path, uint32_t track)
 	chd_track->hunknum = (uint32_t)-1;
 	chd_track->hunkmem = (uint8_t*)malloc(header->hunkbytes);
 	chd_track->frames_per_hunk = header->hunkbytes / header->unitbytes;
-	chd_track->first_sector = metadata.sector_offset;
-	chd_track->first_frame = metadata.frame_offset;
 
-	if (strcmp(metadata.type, "MODE1_RAW") == 0 ||
-	    strcmp(metadata.type, "MODE2_RAW") == 0)
+	if (is_flat_image)
 	{
-		chd_track->sector_size = 2352;
+		chd_track->first_sector = 0;
+		chd_track->first_frame = 0;
+		chd_track->sector_size = header->unitbytes;
 	}
 	else
 	{
-		chd_track->sector_size = header->unitbytes;
+		chd_track->first_sector = metadata.sector_offset;
+		chd_track->first_frame = metadata.frame_offset;
+
+		if (strcmp(metadata.type, "MODE1_RAW") == 0 ||
+		    strcmp(metadata.type, "MODE2_RAW") == 0)
+		{
+			chd_track->sector_size = 2352;
+		}
+		else
+		{
+			chd_track->sector_size = header->unitbytes;
+		}
 	}
 
 	/* read the first 32 bytes of sector 16 (TOC) so we can attempt to identify the disc format */

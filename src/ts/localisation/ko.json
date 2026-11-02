@@ -5,7 +5,7 @@
 	"settingsStoreCategory": "스토어 분류 아이콘 추가",
 	"settingsShowAchievementsPrefixes": "말머리에 업적 보이기",
 	"settingsShowAchievementsPrefixesDescription": "업적 이름에서 [ACHIEVED] & [NOT ACHIEVED] 말머리 표시 또는 숨기기. 일부 게임의 경우 변경 사항 적용을 위해 Steam Deck을 완전히 재시작해야 할 수도 있습니다.",
-	"settingsRetroAchievements": "RetroAchievements",
+	"settingsRetroAchievements": "Account",
 	"settingsCustomIdsOverrides": "사용자 지정 ID 재정의",
 	"settingsCustomIdsOverridesSave": "저장",
 	"settingsCustomIdsOverridesAddRow": "행 추가",
@@ -26,5 +26,13 @@
 	"error": "오류",
 	"noAchievements": "도전과제 없음",
 	"foundAchievements": "%% 불러옴, 해시: %%",
-	"noLogin": "로그인되어 있지 않습니다! 도전과제를 보려면 로그인하세요."
+	"noLogin": "로그인되어 있지 않습니다! 도전과제를 보려면 로그인하세요.",
+	"settingsCustomIdsOverridesRescan": "Rescan",
+	"rescanFound": "Found a RetroAchievements match",
+	"rescanNotFound": "No automatic match found - assign an ID manually",
+	"cacheCleared": "Cache cleared - press Refresh to rescan",
+	"scanIncomplete": "%% games couldn't be scanned - press Refresh to retry",
+	"cancel": "Cancel",
+	"achievementCount": "Achievements: %%",
+	"hashLabel": "Hash: %%"
 }

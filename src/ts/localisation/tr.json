@@ -5,8 +5,8 @@
 	"settingsStoreCategory": "Mağaza Kategorisi Simgesi Ekle",
 	"settingsShowAchievementsPrefixes": "Başarım ön eklerini göster",
 	"settingsShowAchievementsPrefixesDescription": "Başarım adlarında [BAŞARILDI] ve [BAŞARISIZ] ön eklerini göster veya gizle. Bazı oyunlarda değişikliklerin etkinleşmesi için Steam Deck'i tamamen yeniden başlatmak gerekebilir.",
-	"settingsRetroAchievements": "RetroAchievements",
-	"settingsCustomIdsOverrides": "Custom IDs Overrides",
+	"settingsRetroAchievements": "Account",
+	"settingsCustomIdsOverrides": "Game IDs",
 	"settingsCustomIdsOverridesSave": "Kaydet",
 	"settingsCustomIdsOverridesAddRow": "Satır ekle",
 	"settingsInstructions": "Talimatlar",
@@ -26,5 +26,13 @@
 	"error": "Hata",
 	"noAchievements": "Başarım bulunamadı",
 	"foundAchievements": "Yüklendi %%, Hash: %%",
-	"noLogin": "Giriş yapmadınız! Başarıları görmek için lütfen giriş yapın."
+	"noLogin": "Giriş yapmadınız! Başarıları görmek için lütfen giriş yapın.",
+	"settingsCustomIdsOverridesRescan": "Rescan",
+	"rescanFound": "Found a RetroAchievements match",
+	"rescanNotFound": "No automatic match found - assign an ID manually",
+	"cacheCleared": "Cache cleared - press Refresh to rescan",
+	"scanIncomplete": "%% games couldn't be scanned - press Refresh to retry",
+	"cancel": "Cancel",
+	"achievementCount": "Achievements: %%",
+	"hashLabel": "Hash: %%"
 }

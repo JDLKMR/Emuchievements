@@ -11,7 +11,7 @@ import
 	waitForOnline,
 } from "./steam-utils";
 import { AllAchievements, GlobalAchievements } from "./SteamTypes";
-import { Promise } from "bluebird";
+import { runWithRetryPasses } from "./scanRetry";
 import { runInAction } from "mobx";
 import { format, getTranslateFunc } from "./useTranslations";
 import throttledQueue from "throttled-queue";
@@ -25,7 +25,19 @@ import { GameInfoAndUserProgress as Game, GetGameInfoAndUserProgressResponse as 
 
 // const romRegex = "(\\/([a-zA-Z\\d-:_.\\s])+)+(?!\\.AppImage)(\\.zip|\\.7z|\\.iso|\\.bin|\\.chd|\\.cue|\\.img|\\.a26|\\.lnx|\\.ngp|\\.ngc|\\.3dsx|\\.3ds|\\.app|\\.axf|\\.cci|\\.cxi|\\.elf|\\.n64|\\.ndd|\\.u1|\\.v64|\\.z64|\\.nds|\\.dmg|\\.gbc|\\.gba|\\.gb|\\.ciso|\\.dol|\\.gcm|\\.gcz|\\.nkit\\.iso|\\.rvz|\\.wad|\\.wia|\\.wbfs|\\.nes|\\.fds|\\.unif|\\.unf|\\.json|\\.kp|\\.nca|\\.nro|\\.nso|\\.nsp|\\.xci|\\.rpx|\\.wud|\\.wux|\\.wua|\\.32x|\\.cdi|\\.gdi|\\.m3u|\\.gg|\\.gen|\\.md|\\.smd|\\.sms|\\.ecm\\|.mds|\\.pbp|\\.dump|\\.gz|\\.mdf|\\.mrg|\\.prx|\\.bs|\\.fig|\\.sfc|\\.smc|\\.swx|\\.pc2|\\.wsc|\\.ws)";
 const romRegex =
-	'(\\/([^/"])+)+(?!\\.AppImage)(\\.zip|\\.7z|\\.iso|\\.bin|\\.chd|\\.cue|\\.img|\\.a26|\\.lnx|\\.ngp|\\.ngc|\\.elf|\\.n64|\\.ndd|\\.u1|\\.v64|\\.z64|\\.nds|\\.dmg|\\.gbc|\\.gba|\\.gb|\\.ciso|\\.cso|\\.rom|\\.nes|\\.fds|\\.unif|\\.unf|\\.32x|\\.cdi|\\.gdi|\\.m3u|\\.gg|\\.gen|\\.smd|\\.sms|\\.ecm|\\.mds|\\.pbp|\\.dump|\\.gz|\\.mdf|\\.mrg|\\.prx|\\.bs|\\.fig|\\.sfc|\\.smc|\\.swx|\\.pc2|\\.wsc|\\.ws|\\.md|\\.gcm|\\.gcz|\\.rvz|\\.wad|\\.wia|\\.wbfs)';
+	'(\\/([^/"])+)+(?!\\.AppImage)(\\.zip|\\.7z|\\.iso|\\.bin|\\.chd|\\.cue|\\.img|\\.a26|\\.lnx|\\.ngp|\\.ngc|\\.elf|\\.n64|\\.ndd|\\.u1|\\.v64|\\.z64|\\.nds|\\.dmg|\\.gbc|\\.gba|\\.gb|\\.ciso|\\.cso|\\.rom|\\.nes|\\.fds|\\.unif|\\.unf|\\.32x|\\.cdi|\\.gdi|\\.m3u|\\.gg|\\.gen|\\.smd|\\.sms|\\.ecm|\\.mds|\\.pbp|\\.dump|\\.gz|\\.mdf|\\.mrg|\\.prx|\\.bs|\\.fig|\\.sfc|\\.smc|\\.swx|\\.pc2|\\.wsc|\\.ws|\\.md|\\.gcm|\\.gcz|\\.rvz|\\.wad|\\.wia|\\.wbfs|\\.sh)';
+
+// Launch targets that are shell-script wrappers around an emulator rather than
+// a rom. They can't be hashed themselves, so instead the backend reads the
+// script and returns the first rom path found inside it (see
+// `find_rom_in_script` in main.py), and that rom gets hashed.
+const SCRIPT_EXTENSIONS = /\.sh$/i;
+
+// The rom extensions from `romRegex` (minus `.sh`) as a bare alternation, handed
+// to the backend so it uses exactly the same list when scanning inside a script.
+const SCRIPT_ROM_EXTENSIONS = romRegex
+	.slice(romRegex.lastIndexOf("(") + 1, -1)
+	.replace("|\\.sh", "");
 
 export interface Manager
 {
@@ -173,6 +185,16 @@ export class AchievementManager implements Manager
 		this.state.loadingData.description = value;
 	}
 
+	get hash(): string
+	{
+		return this.state.loadingData.hash;
+	}
+
+	set hash(value: string)
+	{
+		this.state.loadingData.hash = value;
+	}
+
 	get fetching(): boolean
 	{
 		return this.state.loadingData.fetching;
@@ -221,6 +243,10 @@ export class AchievementManager implements Manager
 
 	private loading: Record<number, boolean> = { 0: false };
 
+	// In-flight fetch per app, so a scan can wait for a fetch that something else (a library
+	// tile, a game page) already started instead of mistaking it for "no achievements".
+	private pending: Record<number, Promise<FetchedAchievements>> = {};
+
 	private logger: Logger = new Logger("AchievementManager");
 
 	public clearRuntimeCache()
@@ -228,6 +254,7 @@ export class AchievementManager implements Manager
 		this.userAchievements = { 0: { loading: false } };
 		this.globalAchievements = { 0: { loading: false } };
 		this.loading = { 0: false };
+		this.pending = {};
 		this.achievements = {};
 	}
 
@@ -237,10 +264,12 @@ export class AchievementManager implements Manager
 		delete this.userAchievements[appId];
 		delete this.globalAchievements[appId];
 		delete this.loading[appId];
+		delete this.pending[appId];
 	}
 
 	public clearCache()
 	{
+		this.autoFetchPaused = true;
 		this.clearRuntimeCache();
 
 		this.ids = {};
@@ -267,6 +296,16 @@ export class AchievementManager implements Manager
 		await this.saveCache();
 	}
 
+	// Set when the cache is cleared so that nothing rebuilds it behind the user's back
+	// (library tiles, game pages and the "game stopped" hook all lazily call
+	// fetchAchievements). Lifted again by an explicit refresh().
+	private autoFetchPaused = false;
+
+	// Identifies the current scan. Cancelling bumps it, which makes every part of the cancelled
+	// scan that is still running (games already in flight) recognise it is stale and leave the
+	// progress display alone - so it can't interfere with a scan started right after.
+	private scanRunId = 0;
+
 	private throttle = throttledQueue(4, 1000, true);
 
 	public async getAchievementsForGame(app_id: number): Promise<AchievementsData | undefined>
@@ -279,7 +318,13 @@ export class AchievementManager implements Manager
 		};
 
 		await waitForOnline();
-		const shortcut = await getAppDetails(app_id);
+		let shortcut = await getAppDetails(app_id);
+		// Steam's details callback can time out when it is busy; try a few times before giving up.
+		for (let attempt = 1; !shortcut && attempt < 3; attempt++)
+		{
+			await sleep(500);
+			shortcut = await getAppDetails(app_id);
+		}
 		this.logger.debug(`${app_id} shortcut: `, shortcut);
 		let hash: string | null = null;
 
@@ -340,7 +385,27 @@ export class AchievementManager implements Manager
 
 					await this.saveCache();
 				} else {
-					const md5 = await call<[string], string>("hash", rom);
+					let hashTarget = rom;
+
+					if (SCRIPT_EXTENSIONS.test(rom)) {
+						// A launch script can't be hashed itself - look inside it for the
+						// first rom path and hash that instead.
+						hashTarget = await call<[string, string], string>("find_rom_in_script", rom, SCRIPT_ROM_EXTENSIONS) ?? "";
+						this.logger.debug(`${app_id} rom found in script ${rom}: `, hashTarget);
+
+						if (!hashTarget) {
+							this.ids[app_id] = null;
+							await this.saveCache();
+							return undefined;
+						}
+					}
+
+					const md5 = await call<[string], string | null>("hash", hashTarget);
+					if (md5 === null || md5 === undefined)
+					{
+						// The hasher itself failed (as opposed to finding no match) - retry later.
+						throw new Error(`Hashing failed for ${hashTarget}`);
+					}
 					this.logger.debug(`${app_id} md5: `, md5);
 					if (md5 === "")
 					{
@@ -367,9 +432,9 @@ export class AchievementManager implements Manager
 			}
 		} else
 		{
-			this.ids[app_id] = null;
-			await this.saveCache();
-			return undefined;
+			// Not a "no match": Steam just didn't give us the details. Don't cache it as such -
+			// fail so the scan retries this game instead of silently dropping it.
+			throw new Error(`App details unavailable for ${app_id}`);
 		}
 		let game_id: number | undefined | null = this.ids[app_id];
 		if (typeof game_id === "number" && game_id !== 0)
@@ -494,36 +559,51 @@ export class AchievementManager implements Manager
 		}
 		if (!user?.data)
 		{
-			this.loading[app_id] = true;
-			this.throttle(async () =>
+			if (this.autoFetchPaused)
 			{
-				const result = this.achievements[app_id] ? this.processRetroAchievements(this.achievements[app_id]) : await this.getAchievementsForGame(app_id)
-					.then(
-						(
-							retro?: AchievementsData
-						): FetchedAchievements =>
-						{
-							if (retro && retro.game.achievements)
-							{
-								return this.processRetroAchievements(retro);
-							} else
-							{
-								return loadingFetchedAchievements;
-							}
-						});
-
-				if (result?.retro && result?.retro?.game_id)
+				return loadingFetchedAchievements;
+			}
+			this.loading[app_id] = true;
+			const run = this.throttle(async (): Promise<FetchedAchievements> =>
+			{
+				try
 				{
-					this.achievements[app_id] = result?.retro;
-					this.ids[app_id] = result?.retro?.game_id;
-				}
+					const result = this.achievements[app_id] ? this.processRetroAchievements(this.achievements[app_id]) : await this.getAchievementsForGame(app_id)
+						.then(
+							(
+								retro?: AchievementsData
+							): FetchedAchievements =>
+							{
+								if (retro && retro.game.achievements)
+								{
+									return this.processRetroAchievements(retro);
+								} else
+								{
+									return loadingFetchedAchievements;
+								}
+							});
 
-				this.userAchievements[app_id] = result.user;
-				this.globalAchievements[app_id] = result.global;
-				this.loading[app_id] = false;
-				try { appDetailsStore.GetAchievements(app_id); } catch (_) {}
-				this._state.notifyUpdate();
+					if (result?.retro && result?.retro?.game_id)
+					{
+						this.achievements[app_id] = result?.retro;
+						this.ids[app_id] = result?.retro?.game_id;
+					}
+
+					this.userAchievements[app_id] = result.user;
+					this.globalAchievements[app_id] = result.global;
+					this.loading[app_id] = false;
+					try { appDetailsStore.GetAchievements(app_id); } catch (_) {}
+					this._state.notifyUpdate();
+					return result;
+				} finally
+				{
+					// Always release the app, even on an error, or it would report "loading" forever.
+					this.loading[app_id] = false;
+					delete this.pending[app_id];
+				}
 			});
+			this.pending[app_id] = run;
+			run.catch((e) => this.logger.error(e, `Error fetching achievements for app ${app_id}`));
 
 			return loadingFetchedAchievements;
 		} else
@@ -566,41 +646,57 @@ export class AchievementManager implements Manager
 
 		if (loading)
 		{
-			return loadingFetchedAchievements;
+			// Something else (a library tile, a game page) is already fetching this app. A scan
+			// has to wait for that result - returning the placeholder would count the game as
+			// having no achievements and leave it out of the scan.
+			const inFlight = this.pending[app_id];
+			return inFlight ? await inFlight : loadingFetchedAchievements;
 		}
 		if (!user?.data)
 		{
-			this.loading[app_id] = true;
-			return await this.throttle(async () =>
+			if (this.autoFetchPaused)
 			{
-				const result = this.achievements[app_id] ? this.processRetroAchievements(this.achievements[app_id]) : await this.getAchievementsForGame(app_id)
-					.then(
-						(
-							retro?: AchievementsData
-						): FetchedAchievements =>
-						{
-							if (retro && retro.game.achievements)
-							{
-								return this.processRetroAchievements(retro);
-							} else
-							{
-								return loadingFetchedAchievements;
-							}
-						});
-
-				if (result?.retro && result?.retro?.game_id)
+				return loadingFetchedAchievements;
+			}
+			this.loading[app_id] = true;
+			const run = this.throttle(async (): Promise<FetchedAchievements> =>
+			{
+				try
 				{
-					this.achievements[app_id] = result?.retro;
-					this.ids[app_id] = result?.retro?.game_id;
+					const result = this.achievements[app_id] ? this.processRetroAchievements(this.achievements[app_id]) : await this.getAchievementsForGame(app_id)
+						.then(
+							(
+								retro?: AchievementsData
+							): FetchedAchievements =>
+							{
+								if (retro && retro.game.achievements)
+								{
+									return this.processRetroAchievements(retro);
+								} else
+								{
+									return loadingFetchedAchievements;
+								}
+							});
+
+					if (result?.retro && result?.retro?.game_id)
+					{
+						this.achievements[app_id] = result?.retro;
+						this.ids[app_id] = result?.retro?.game_id;
+					}
+
+					this.userAchievements[app_id] = result.user;
+					this.globalAchievements[app_id] = result.global;
+
+					return result;
+				} finally
+				{
+					// Always release the app, even on an error, or it would report "loading" forever.
+					this.loading[app_id] = false;
+					delete this.pending[app_id];
 				}
-
-				this.userAchievements[app_id] = result.user;
-				this.globalAchievements[app_id] = result.global;
-				this.loading[app_id] = false;
-
-				return result;
-
 			});
+			this.pending[app_id] = run;
+			return await run;
 		} else
 		{
 			return {
@@ -611,8 +707,36 @@ export class AchievementManager implements Manager
 		}
 	}
 
+	/**
+	 * Cancels the running scan and puts the plugin back into its normal, non-scanning state.
+	 * Games already being looked up finish in the background (their results are kept); nothing
+	 * new is started.
+	 */
+	public cancelScan(): void
+	{
+		if (!this.globalLoading)
+		{
+			return;
+		}
+
+		this.logger.log("Scan cancelled");
+		this.scanRunId++;
+		this.resetScanDisplay();
+	}
+
+	private resetScanDisplay(): void
+	{
+		this.globalLoading = false;
+		this.game = this.t("fetching");
+		this.description = "";
+		this.hash = "";
+		this.processed = 0;
+		this.total = 0;
+	}
+
 	async refreshAchievements(): Promise<void>
 	{
+		let runId = -1;
 		try
 		{
 			this.errored = false
@@ -623,24 +747,32 @@ export class AchievementManager implements Manager
 				if (!this.globalLoading)
 				{
 					this.globalLoading = true;
+					runId = ++this.scanRunId;
 					this.game = this.t("fetching");
+					this.description = "";
+					this.hash = "";
 					this.fetching = true;
 					this.clearRuntimeCache();
 
 					this.logger.log("Fetching non-Steam app IDs");
 					const allNonSteamAppIds = await getAllNonSteamAppIds();
 					this.logger.log(`Found ${allNonSteamAppIds.length} non-Steam apps`);
-					const nonSteamAppIdsWithRetroAchievementId = allNonSteamAppIds.filter((appId) => {
-							if (this.ids[appId] !== null) {
-								return true;
-							}
+					if (this.scanRunId !== runId)
+					{
+						return;
+					}
+					const isEligible = (appId: number) => {
+						if (this.ids[appId] !== null) {
+							return true;
+						}
 
-							if (this.customIdsOverrides[appId] && this.customIdsOverrides[appId].retro_achivement_game_id !== null) {
-								return true;
-							}
+						if (this.customIdsOverrides[appId] && this.customIdsOverrides[appId].retro_achivement_game_id !== null) {
+							return true;
+						}
 
-							return false;
-						})
+						return false;
+					};
+					const nonSteamAppIdsWithRetroAchievementId = allNonSteamAppIds.filter(isEligible);
 					this.logger.log(`${nonSteamAppIdsWithRetroAchievementId.length} apps have RetroAchievements IDs`);
 
 					// NOTE: Checks for games what does not exists in user library and removes them from
@@ -658,7 +790,26 @@ export class AchievementManager implements Manager
 						delete this.customIdsOverrides[gameIdToBeRemovedAsNumber]
 					}
 
-					await this.refreshAchievementsForApps(nonSteamAppIdsWithRetroAchievementId);
+					await this.refreshAchievementsForApps(nonSteamAppIdsWithRetroAchievementId, runId);
+
+					// Steam can still be filling in its shortcut collection when a scan starts (notably the
+					// startup scan), so look again and pick up any apps that appeared in the meantime.
+					const seen = new Set(allNonSteamAppIds);
+					for (let attempt = 0; attempt < 2; attempt++)
+					{
+						const latecomers = (await getAllNonSteamAppIds()).filter((appId) => !seen.has(appId));
+						if (this.scanRunId !== runId || latecomers.length === 0)
+						{
+							break;
+						}
+						latecomers.forEach((appId) => seen.add(appId));
+						this.logger.log(`${latecomers.length} apps appeared during the scan: ${latecomers.join(", ")}`);
+						const eligible = latecomers.filter(isEligible);
+						if (eligible.length > 0)
+						{
+							await this.refreshAchievementsForApps(eligible, runId);
+						}
+					}
 				}
 			} else
 			{
@@ -669,60 +820,104 @@ export class AchievementManager implements Manager
 			}
 		} catch (e: any)
 		{
+			if (runId !== -1 && this.scanRunId !== runId)
+			{
+				// The scan was cancelled; whatever it ran into no longer matters.
+				this.logger.log(`Cancelled scan ended with: ${e?.message}`);
+				return;
+			}
 			this.globalLoading = false;
 			this.errored = true;
+			this.hash = "";
 			this.description = `${e.constructor.name}: ${e.message}`;
 
 			this.logger.error(e, `${e.constructor.name}: ${e.message}`);
 		}
 	}
 
-	async refreshAchievementsForApps(app_ids: number[]): Promise<void>
+	async refreshAchievementsForApps(app_ids: number[], runId: number): Promise<number[]>
 	{
+		if (this.scanRunId !== runId)
+		{
+			return [];
+		}
+
 		try
 		{
 			this.logger.log(`Refreshing achievements for ${app_ids.length} apps`);
+			this.globalLoading = true;
 			this.fetching = false;
 			this.total = app_ids.length;
 			this.processed = 0;
 
-			await Promise.map(app_ids, async (app_id) => await this.refreshAchievementsForApp(app_id), {
+			// A game that fails (e.g. RetroAchievements rate limiting a burst of lookups) must not
+			// abort the scan, and must not be silently left out either: failures are run again in
+			// follow-up passes, slower and after a pause, so they get a real chance to succeed.
+			const stillFailing = await runWithRetryPasses(app_ids, (app_id) => this.refreshAchievementsForApp(app_id, runId), {
 				concurrency: 8,
+				shouldStop: () => this.scanRunId !== runId,
+				retryConcurrency: 2,
+				retryDelaysMs: [5000, 15000, 30000],
+				onFailure: (app_id, e, pass) =>
+				{
+					this.logger.error(e, `App ${app_id} failed on pass ${pass + 1}${pass < 3 ? ", will retry" : ""}`);
+				},
 			});
 
+			if (this.scanRunId !== runId)
+			{
+				// Cancelled: the display was already reset, and nothing here should touch it.
+				return [];
+			}
+
 			this.logger.log("Finished refreshing achievements");
-			this.globalLoading = false;
-			this.game = this.t("fetching");
-			this.description = "";
-			this.processed = 0;
-			this.total = 0;
+			if (stillFailing.length > 0)
+			{
+				this.logger.error(new Error("Incomplete scan"), `Could not scan ${stillFailing.length} apps: ${stillFailing.join(", ")}`);
+				toaster.toast({
+					title: this.t("title"),
+					body: format(this.t("scanIncomplete"), stillFailing.length),
+				});
+			}
+			this.resetScanDisplay();
+			return stillFailing;
 		} catch (e)
 		{
 			throw e;
 		}
 	}
 
-	private async refreshAchievementsForApp(app_id: number): Promise<void>
+	private async refreshAchievementsForApp(app_id: number, runId: number): Promise<void>
 	{
 		try
 		{
 			await this.throttle(async () =>
 			{
+				if (this.scanRunId !== runId)
+				{
+					return;
+				}
+
 				const overview = appStore.GetAppOverviewByAppID(app_id);
 
 				const details = await getAppDetails(app_id);
 				const data = await this.countAchievementsForApp(app_id);
+				if (this.scanRunId !== runId)
+				{
+					// Cancelled while this game was being looked up: keep its results, but leave the
+					// (already reset) progress display alone.
+					return;
+				}
+				this.game = overview.display_name;
+				this.hash = data.hash ?? "";
 				if (details && data.numberOfAchievements !== 0)
 				{
-					this.game = overview.display_name;
-					this.description = format(this.t("foundAchievements"), data.numberOfAchievements, data.hash);
-					this.processed++;
+					this.description = format(this.t("achievementCount"), data.numberOfAchievements);
 				} else
 				{
-					this.game = overview.display_name;
 					this.description = this.t("noAchievements");
-					this.processed++;
 				}
+				this.processed++;
 				this.logger.debug(
 					`loading achievements: ${this.state.loadingData.percentage}% done`,
 					app_id,
@@ -800,6 +995,7 @@ export class AchievementManager implements Manager
 
 	async refresh(): Promise<void>
 	{
+		this.autoFetchPaused = false;
 		await this.refreshAchievements();
 	}
 

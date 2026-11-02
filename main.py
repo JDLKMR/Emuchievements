@@ -1,8 +1,11 @@
+import asyncio
 import json
 import logging
 import math
 import os
+import re
 import subprocess
+import time
 import decky_plugin
 
 logging.basicConfig(
@@ -19,6 +22,8 @@ class Plugin:
 	packet_size: int = 1000
 	length: int = 0
 	buffer: str = ""
+	max_concurrent_hashes: int = 2
+	_hash_semaphore = None
 	async def start_write_config(self, length, packet_size = 1000) -> None:
 		Plugin.buffer = ""
 		Plugin.length = length
@@ -52,7 +57,7 @@ class Plugin:
 			Plugin.buffer = ""
 			return config
 
-	async def hash(self, path: str) -> str:
+	async def hash(self, path: str) -> str | None:
 		# lib = ctypes.CDLL(f"{helpers.get_homebrew_path(helpers.get_home_path(helpers.get_user()))}/plugins/{plugin}/bin/Emuchievements.so")
 		# hash = lib.hash
 		# hash.argtypes = [ctypes.c_char_p]
@@ -63,35 +68,105 @@ class Plugin:
 		# 	f"'{os.path.join(decky_plugin.DECKY_PLUGIN_DIR, 'bin', 'hash')}' \"{path}\"").read().strip()
 
 		logger.debug(f"Hashing ROM: {path}")
+
+		# Hashing can take a long time on a big rom/archive. It must not block the plugin's
+		# event loop (subprocess.run did, which froze every other backend call - including
+		# other hashes and the settings reads/writes - until it finished), so run it as an
+		# async subprocess, and cap how many run at once so the Deck's storage isn't thrashed.
+		if Plugin._hash_semaphore is None:
+			Plugin._hash_semaphore = asyncio.Semaphore(Plugin.max_concurrent_hashes)
+
+		async with Plugin._hash_semaphore:
+			started = time.monotonic()
+			try:
+				# Fix PyInstaller Library Issue as Per: https://github.com/xXJSONDeruloXx/Decky-Framegen/
+				clean_env = os.environ.copy()
+				clean_env["LD_LIBRARY_PATH"] = ""
+
+				hash_bin = os.path.join(decky_plugin.DECKY_PLUGIN_DIR, "backend", "hash")
+
+				proc = await asyncio.create_subprocess_exec(
+					hash_bin, path,
+					env=clean_env,
+					stdout=asyncio.subprocess.PIPE,
+					stderr=asyncio.subprocess.PIPE,
+				)
+				stdout, stderr = await proc.communicate()
+				elapsed = time.monotonic() - started
+
+				if proc.returncode != 0:
+					logger.error(f"Error hashing ROM {path}: exit {proc.returncode} after {elapsed:.1f}s, stderr: {stderr.decode(errors='replace').strip()}")
+					return None  # a failure, not "no match" - the caller retries instead of caching it
+
+				hash_result = stdout.decode(errors="replace").strip()
+				logger.debug(f"Hash result for {path}: {hash_result} ({elapsed:.1f}s)")
+				return hash_result
+			except Exception as e:
+				logger.error(f"Error hashing ROM {path}: {e}")
+				raise
+
+	async def find_rom_in_script(self, script_path: str, extensions: str) -> str:
+		"""Return the first existing rom path referenced inside a shell script, or "".
+
+		`extensions` is a regex alternation of rom extensions (e.g. "\\.zip|\\.chd|...").
+		Commented-out lines are ignored, and simple variable assignments (including
+		$HOME / ~) are expanded so paths like "$ROMS/game.z64" can be resolved.
+		"""
 		try:
-			# Fix PyInstaller Library Issue as Per: https://github.com/xXJSONDeruloXx/Decky-Framegen/
-			clean_env = os.environ.copy()
-			clean_env["LD_LIBRARY_PATH"] = ""
+			home = getattr(decky_plugin, "DECKY_USER_HOME", None) or "/home/deck"
+			variables = {"HOME": home}
 
-			hash_bin = os.path.join(decky_plugin.DECKY_PLUGIN_DIR, "backend", "hash")
+			with open(script_path, "r", encoding="utf-8", errors="replace") as f:
+				lines = f.read().splitlines()
 
-			cmd = [hash_bin, path]
-
-			# Run the command and capture its output
-			result = subprocess.run(
-				cmd,
-				env=clean_env,
-				capture_output=True,
-				text=True,  # This decodes stdout and stderr as strings
-				check=True  # This raises an exception if the command fails
+			# Path starts at a "/" that follows whitespace, a quote, "=", ":" or "(" (or line start),
+			# may contain spaces but never " /" (that would be the start of a different path), and must
+			# end with a rom extension followed by a quote, whitespace, a shell operator or line end.
+			# An apostrophe is allowed inside a name ("Majora's Mask") as long as it sits between two
+			# non-space characters; a quote next to a space is a string boundary, so it ends the path.
+			path_char = r"(?:(?! /)(?:[^'\"\n]|(?<=\S)'(?=\S)))"
+			pattern = re.compile(
+				r"(?<![^\s'\"=:(])(/" + path_char + r"*?(?:" + extensions + r"))(?=['\"\s;)&|]|$)",
+				re.IGNORECASE,
 			)
 
-			# Return the stripped output
-			hash_result = result.stdout.strip()
-			logger.debug(f"Hash result for {path}: {hash_result}")
-			return hash_result
-		except subprocess.CalledProcessError as e:
-			logger.error(f"Error hashing ROM {path}: exit {e.returncode}, stderr: {e.stderr.strip()}")
-		except Exception as e:
-			logger.error(f"Error hashing ROM {path}: {e}")
-			raise
+			def expand(text: str) -> str:
+				text = re.sub(r"(?<![^\s'\"=:(])~/", home + "/", text)
+				return re.sub(
+					r"\$\{(\w+)\}|\$(\w+)",
+					lambda m: variables.get(m.group(1) or m.group(2), m.group(0)),
+					text,
+				)
 
-	
+			for raw_line in lines:
+				line = raw_line.strip()
+				if not line or line.startswith("#"):
+					continue
+
+				line = expand(line)
+
+				for match in pattern.finditer(line):
+					candidate = match.group(1)
+					if "$" in candidate:
+						continue  # references a variable we couldn't resolve
+					if os.path.isfile(candidate):
+						logger.debug(f"Found ROM {candidate} in script {script_path}")
+						return candidate
+
+				# Remember simple assignments (FOO=bar, export FOO="bar") for later lines
+				assignment = re.match(r"^(?:export\s+)?([A-Za-z_]\w*)=(.*)$", line)
+				if assignment:
+					value = assignment.group(2).strip()
+					if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+						value = value[1:-1]
+					if "$(" not in value and "`" not in value:
+						variables[assignment.group(1)] = value
+
+			logger.debug(f"No ROM found in script {script_path}")
+		except Exception as e:
+			logger.error(f"Error reading script {script_path}: {e}")
+		return ""
+
 	async def reset(self) -> None:
 		Plugin.length = 0
 		Plugin.buffer = ""

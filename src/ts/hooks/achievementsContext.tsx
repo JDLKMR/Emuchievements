@@ -26,6 +26,8 @@ export interface LoadingData
 	set game(value: string);
 	get description(): string;
 	set description(value: string);
+	get hash(): string;
+	set hash(value: string);
 	get processed(): number;
 	set processed(value: number);
 	get total(): number;
@@ -143,6 +145,19 @@ export class EmuchievementsState
 		set description(value: string)
 		{
 			this._description = value;
+			this.state.notifyUpdate();
+		}
+
+		private _hash = "";
+
+		get hash(): string
+		{
+			return this._hash;
+		}
+
+		set hash(value: string)
+		{
+			this._hash = value;
 			this.state.notifyUpdate();
 		}
 

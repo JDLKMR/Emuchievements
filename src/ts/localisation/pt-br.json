@@ -5,7 +5,7 @@
 	"settingsStoreCategory": "Adicionar ícone de categoria da loja",
 	"settingsShowAchievementsPrefixes": "Mostrar prefixos (Desbloqueado/Bloqueado) nas conquistas",
 	"settingsShowAchievementsPrefixesDescription": "Mostrar ou ocultar prefixo [DESBLOQUEADO] & [BLOQUEADO] no nome das conquistas. Em alguns jogos talvez seja necessária uma reinicialização completa do Steam Deck para concluir as mudanças.",
-	"settingsRetroAchievements": "RetroAchievements",
+	"settingsRetroAchievements": "Account",
 	"settingsCustomIdsOverrides": "Nomes personalizados de títulos",
 	"settingsCustomIdsOverridesSave": "Salvar",
 	"settingsCustomIdsOverridesAddRow": "Adicionar linha",
@@ -26,5 +26,13 @@
 	"error": "Erro",
 	"noAchievements": "Nenhuma Conquista Encontrada",
 	"foundAchievements": "Carregado %%, Hash: %%",
-	"noLogin": "Você não está logado! Por favor, faça o login para visualizar as conquistas."
+	"noLogin": "Você não está logado! Por favor, faça o login para visualizar as conquistas.",
+	"settingsCustomIdsOverridesRescan": "Rescan",
+	"rescanFound": "Found a RetroAchievements match",
+	"rescanNotFound": "No automatic match found - assign an ID manually",
+	"cacheCleared": "Cache cleared - press Refresh to rescan",
+	"scanIncomplete": "%% games couldn't be scanned - press Refresh to retry",
+	"cancel": "Cancel",
+	"achievementCount": "Achievements: %%",
+	"hashLabel": "Hash: %%"
 }
