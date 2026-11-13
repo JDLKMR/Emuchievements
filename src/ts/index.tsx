@@ -25,6 +25,7 @@ import
 import { checkOnlineStatus, waitForOnline } from "./steam-utils";
 import { EventBus, MountManager } from "./System";
 import { patchAppPage } from "./RoutePatches";
+import { patchAchievementSets } from "./AchievementSetsPatch";
 import { runInAction } from "mobx";
 import { getTranslateFunc } from "./useTranslations";
 import { GameListComponent } from "./components/gameListComponent";
@@ -281,6 +282,8 @@ export default definePlugin(function ()
 	});
 
 	mountManager.addMount(patchAppPage(state));
+	// Steam's Nov 2026 Achievement Sets client reads achievements from Player service calls, not the old store
+	mountManager.addPatchMount(patchAchievementSets(state));
 
 	mountManager.addMount({
 		mount: async function (): Promise<void>
