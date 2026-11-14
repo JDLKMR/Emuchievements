@@ -234,6 +234,9 @@ class Plugin:
 				}, f, indent="\t")
 
 
+	async def log_frontend(self, message: str) -> None:
+		logger.info(f"[frontend] {message}")
+
 	async def _unload(self):
 		pass
 

@@ -1,6 +1,7 @@
 import { callOriginal, findModuleChild, Patch, replacePatch } from "@decky/ui";
 import { EmuchievementsState } from "./hooks/achievementsContext";
 import Logger from "./logger";
+import { backendLog } from "./backendLog";
 import { AllAchievements, SteamAppAchievement } from "./SteamTypes";
 
 /**
@@ -21,6 +22,24 @@ import { AllAchievements, SteamAppAchievement } from "./SteamTypes";
 declare const appStore: any;
 
 const logger = new Logger("AchievementSetsPatch");
+
+let activeQueryClient: any;
+
+/**
+ * Marks Steam's cached achievement queries for an app stale and refetches the ones on screen, so the
+ * game page / in-game Steam menu panel pick up fresh RetroAchievements progress right away.
+ */
+export function invalidateAchievementQueries(appId: number): void
+{
+	try
+	{
+		activeQueryClient?.invalidateQueries?.({ queryKey: ["achievements", appId] });
+	}
+	catch (err)
+	{
+		logger.error("Failed to invalidate achievement queries", err);
+	}
+}
 
 const SHORTCUT_APP_TYPE = 1073741824;
 const ERESULT_OK = 1;
@@ -239,6 +258,7 @@ export function patchAchievementSets(state: EmuchievementsState): { patch(): Pat
 			if (!service)
 			{
 				logger.error("Could not find Steam's Player achievement service; Achievement Sets patch not applied");
+				backendLog("AchievementSets: Player achievement service NOT found - patch not applied");
 				return { unpatch: () => { } } as Patch;
 			}
 
@@ -257,6 +277,7 @@ export function patchAchievementSets(state: EmuchievementsState): { patch(): Pat
 					if (!data) return undefined;
 					const entries = collect(data);
 					if (entries.length === 0) return undefined;
+					if (!managed.has(appId)) backendLog(`AchievementSets: serving ${entries.length} RetroAchievements entries for app ${appId}`);
 					managed.add(appId);
 					return entries;
 				}
@@ -284,13 +305,16 @@ export function patchAchievementSets(state: EmuchievementsState): { patch(): Pat
 				wrap("GetUserAchievements", buildUser),
 			];
 
-			const unsubscribe = installIconFixer(findQueryClient(), appId => managed.has(appId));
+			activeQueryClient = findQueryClient();
+			const unsubscribe = installIconFixer(activeQueryClient, appId => managed.has(appId));
 			logger.log("Achievement Sets patch applied");
+			backendLog(`AchievementSets: patch applied (queryClient ${activeQueryClient ? "found" : "NOT found - icons will be wrong"})`);
 
 			return {
 				unpatch()
 				{
 					patches.forEach(p => p.unpatch());
+					activeQueryClient = undefined;
 					try { unsubscribe?.(); } catch { /* ignore */ }
 				}
 			} as Patch;

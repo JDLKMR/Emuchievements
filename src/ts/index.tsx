@@ -25,7 +25,8 @@ import
 import { checkOnlineStatus, waitForOnline } from "./steam-utils";
 import { EventBus, MountManager } from "./System";
 import { patchAppPage } from "./RoutePatches";
-import { patchAchievementSets } from "./AchievementSetsPatch";
+import { invalidateAchievementQueries, patchAchievementSets } from "./AchievementSetsPatch";
+import { backendLog } from "./backendLog";
 import { runInAction } from "mobx";
 import { getTranslateFunc } from "./useTranslations";
 import { GameListComponent } from "./components/gameListComponent";
@@ -170,10 +171,10 @@ export default definePlugin(function ()
 		}
 	});
 
-	function setAchievements(appid: number)
+	function setAchievements(appid: number, force: boolean = false)
 	{
 		let appData = appDetailsStore.GetAppData(appid);
-		if (appData && !appData.bLoadingAchievments && appData.details.achievements.nTotal === 0)
+		if (appData && !appData.bLoadingAchievments && (force || appData.details.achievements.nTotal === 0))
 		{
 			appData.bLoadingAchievments = true;
 			const achievements = state.managers.achievementManager.fetchAchievements(appid);
@@ -208,6 +209,31 @@ export default definePlugin(function ()
 		}
 	}
 
+	// Steam's in-game menu ("Achievements" entry + panel) shows whatever Steam has cached for the running
+	// game. Re-pull RetroAchievements progress while it runs (throttled), and after it exits, so unlocks
+	// made this session show up without waiting for Steam's own cache to expire.
+	const lastLiveRefresh: Record<number, number> = {};
+	async function refreshLiveAchievements(appid: number, force: boolean = false): Promise<void>
+	{
+		const now = Date.now();
+		if (!force && now - (lastLiveRefresh[appid] ?? 0) < 30000) return;
+		lastLiveRefresh[appid] = now;
+		try
+		{
+			const manager = state.managers.achievementManager;
+			if (!force && !manager.isReady(appid)) return;
+			manager.clearRuntimeCacheForAppId(appid);
+			const fetched = await manager.fetchAchievementsAsync(appid);
+			if (!fetched?.user?.data) return;
+			setAchievements(appid, true);
+			invalidateAchievementQueries(appid);
+		}
+		catch (err)
+		{
+			logger.error(`Live achievement refresh failed for ${appid}`, err);
+		}
+	}
+
 	mountManager.addPatchMount({
 		patch(): Patch
 		{
@@ -222,17 +248,44 @@ export default definePlugin(function ()
 		}
 	});
 
+	// Steam's in-game menu calls BIsStreamingRemotePlayTogetherGame every time it renders. That method lives on
+	// the remote play stream manager, not on Router, so find the real object and use it as a "menu opened" signal.
 	mountManager.addPatchMount({
 		patch(): Patch
 		{
-			return beforePatch(
-				Router,
-				"BIsStreamingRemotePlayTogetherGame",
-				_ =>
+			const remotePlay: any = findModuleChild((m: any) =>
+			{
+				if (typeof m !== "object" || !m) return undefined;
+				for (const prop in m)
 				{
-					if (state.managers.achievementManager.isReady((Router.MainRunningApp as SteamAppOverview | undefined)?.appid ?? 0))
+					try
 					{
-						setAchievements((Router.MainRunningApp as SteamAppOverview | undefined)?.appid ?? 0);
+						const value = m[prop];
+						if (value && typeof value.BIsStreamingRemotePlayTogetherGame === "function") return value;
+					}
+					catch { /* getter on an unloaded module */ }
+				}
+				return undefined;
+			});
+			if (!remotePlay)
+			{
+				backendLog("menu hook: BIsStreamingRemotePlayTogetherGame owner NOT found");
+				return { unpatch() { } } as Patch;
+			}
+			backendLog("menu hook: patched remote play manager");
+			return beforePatch(
+				remotePlay,
+				"BIsStreamingRemotePlayTogetherGame",
+				(args: any[]) =>
+				{
+					const running = Router.MainRunningApp as SteamAppOverview | undefined;
+					const appid = Number(args?.[0]) || running?.appid || 0;
+					if (!appid || appStore.GetAppOverviewByAppID(appid)?.app_type !== 1073741824) return;
+					if (state.managers.achievementManager.isReady(appid))
+					{
+						setAchievements(appid);
+						// The in-game menu re-renders when opened; refresh (throttled) so it shows live progress
+						void refreshLiveAchievements(appid);
 					}
 				}
 			);
@@ -255,9 +308,129 @@ export default definePlugin(function ()
 		}
 	});
 
+	// Steam swaps in a brand-new details object (achievements: 0) whenever the in-game menu (un)registers for
+	// a game's app data - e.g. moving between its sidebars. Re-applying later makes the entry flicker, so
+	// re-apply on read: GetAppData is what every reader goes through to reach details.
+	const detailsAchievementsCache = new WeakMap<object, any>();
+	const reassertedDetails = new Map<number, any>();
+	let reassertLogged = 0;
+	function buildDetailsAchievements(data: any): any
+	{
+		if (!data) return undefined;
+		const cached = detailsAchievementsCache.get(data);
+		if (cached) return cached;
+		const vecHighlight = Object.values(data.achieved ?? {});
+		const vecUnachieved = Object.values(data.unachieved ?? {});
+		const nTotal = vecHighlight.length + vecUnachieved.length;
+		if (nTotal === 0) return undefined;
+		const built = { nAchieved: vecHighlight.length, nTotal, vecAchievedHidden: [], vecHighlight, vecUnachieved };
+		detailsAchievementsCache.set(data, built);
+		return built;
+	}
+	function reassertAchievements(appid: number, appData: any)
+	{
+		const details = appData?.details;
+		if (!details) return;
+		if (reassertedDetails.get(appid) === details && details.achievements?.nTotal > 0) return;
+		const manager = state.managers.achievementManager;
+		if (!manager.isReady(appid)) return;
+		const built = buildDetailsAchievements(manager.fetchAchievements(appid).user.data);
+		if (!built) return;
+		reassertedDetails.set(appid, details);
+		if (details.achievements?.nTotal !== built.nTotal || details.achievements?.nAchieved !== built.nAchieved)
+		{
+			runInAction(() =>
+			{
+				details.achievements = built;
+			});
+			if (reassertLogged++ < 8) backendLog(`details hook: re-applied achievements to app ${appid} (${built.nTotal})`);
+		}
+	}
+
+	mountManager.addPatchMount({
+		patch(): Patch
+		{
+			const proto = Object.getPrototypeOf(appDetailsStore);
+			const target = proto?.GetAppData ? proto : appDetailsStore;
+			if (!target?.GetAppData)
+			{
+				backendLog("details hook: GetAppData NOT found");
+				return { unpatch() { } } as Patch;
+			}
+			backendLog("details hook: patched GetAppData");
+			return afterPatch(target, "GetAppData", function (this: any, args: any[], ret: any)
+			{
+				try
+				{
+					const appid = Number(args?.[0]);
+					if (appid > 0 && runningPollers[appid]) reassertAchievements(appid, ret);
+				}
+				catch (err)
+				{
+					logger.error("GetAppData reassert failed", err);
+				}
+				return ret;
+			});
+		}
+	});
+
+	// Steam replaces a game's details object when the game launches/updates, which resets the achievement
+	// count the in-game menu keys off. While a non-Steam game runs, keep re-applying the count.
+	const runningPollers: Record<number, ReturnType<typeof setInterval>> = {};
+	const appliedLogged: Record<number, boolean> = {};
+	function startRunningPoller(appid: number)
+	{
+		if (runningPollers[appid]) return;
+		backendLog(`poller: start for app ${appid}`);
+		const tick = () =>
+		{
+			try
+			{
+				const manager = state.managers.achievementManager;
+				const appData = appDetailsStore.GetAppData(appid);
+				if (!appData?.details) return;
+				if (!manager.isReady(appid))
+				{
+					manager.fetchAchievements(appid);
+					return;
+				}
+				const data = manager.fetchAchievements(appid).user.data;
+				const total = Object.keys(data?.achieved ?? {}).length + Object.keys(data?.unachieved ?? {}).length;
+				if (total === 0) return;
+				if (appData.details.achievements.nTotal === 0)
+				{
+					setAchievements(appid);
+					if (!appliedLogged[appid])
+					{
+						appliedLogged[appid] = true;
+						backendLog(`poller: applied ${total} achievements to details of app ${appid}`);
+					}
+				}
+			}
+			catch (err)
+			{
+				logger.error("poller tick failed", err);
+			}
+		};
+		runningPollers[appid] = setInterval(tick, 2000);
+		tick();
+	}
+	function stopRunningPoller(appid: number)
+	{
+		if (runningPollers[appid])
+		{
+			clearInterval(runningPollers[appid]);
+			delete runningPollers[appid];
+			delete appliedLogged[appid];
+			backendLog(`poller: stop for app ${appid}`);
+		}
+	}
+
 	mountManager.addMount({
 		mount: function (): void
 		{
+			const alreadyRunning = (Router.MainRunningApp as SteamAppOverview | undefined)?.appid;
+			if (alreadyRunning && appStore.GetAppOverviewByAppID(alreadyRunning)?.app_type == 1073741824) startRunningPoller(alreadyRunning);
 			lifetimeHook = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((update: {
 				unAppID: number;
 				nInstanceID: number;
@@ -267,10 +440,17 @@ export default definePlugin(function ()
 				logger.debug("lifetime", update);
 				if ((appStore.GetAppOverviewByAppID(update.unAppID) as SteamAppOverview).app_type == 1073741824)
 				{
-					if (!update.bRunning)
+					backendLog(`lifetime: non-Steam app ${update.unAppID} running=${update.bRunning}`);
+					if (update.bRunning)
 					{
-						state.managers.achievementManager.clearRuntimeCacheForAppId(update.unAppID);
-						state.managers.achievementManager.fetchAchievements(update.unAppID);
+						// Prime the in-game Steam menu's Achievements entry as soon as the game starts
+						lastLiveRefresh[update.unAppID] = Date.now();
+						startRunningPoller(update.unAppID);
+					}
+					else
+					{
+						stopRunningPoller(update.unAppID);
+						void refreshLiveAchievements(update.unAppID, true);
 					}
 				}
 			});
@@ -278,6 +458,7 @@ export default definePlugin(function ()
 		unMount: function (): void
 		{
 			lifetimeHook?.unregister();
+			Object.keys(runningPollers).forEach(id => stopRunningPoller(Number(id)));
 		}
 	});
 
