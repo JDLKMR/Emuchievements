@@ -18,12 +18,139 @@ logger = logging.getLogger()
 logger.setLevel(logging.DEBUG)  # can be changed to logging.DEBUG for debugging issues
 
 
+
+# --- Achievement icon fixer for Steam windows the plugin frontend can't reach --------------------------------
+#
+# The Steam Client update of Dec 2026 draws achievement icons as <img src="/clientassets/achievements/<appid>/<icon>">
+# straight from the schema, so the RetroAchievements badge URL that Emuchievements smuggles in the icon name
+# (prefix __emu_icon__) reaches the page. The in-game Steam menu ("MainMenu_*") is its own browser window that
+# the frontend can't get a handle on, so this loop injects a small DOM fixer into those windows over the
+# local Chromium debugger (the same way CSS Loader injects its CSS).
+
+ICON_FIXER_CDP_LIST_URL = "http://127.0.0.1:8080/json"
+ICON_FIXER_TAB_TITLES = ("MainMenu", "notificationtoasts", "Steam Big Picture Mode")
+ICON_FIXER_POLL_SECONDS = 4
+
+ICON_FIXER_JS = r"""(() => {
+	if (window.__emuIconFixer) return 'present';
+	const MARKER = '__emu_icon__';
+	const ALLOWED_HOST = /(^|\.)retroachievements\.org$/i;
+	const realUrl = (src) => {
+		const i = src.indexOf(MARKER);
+		if (i < 0) return undefined;
+		try {
+			const u = new URL(decodeURIComponent(src.slice(i + MARKER.length).split(/[?#]/)[0]));
+			return (u.protocol === 'https:' && ALLOWED_HOST.test(u.hostname)) ? u.href : undefined;
+		} catch (e) { return undefined; }
+	};
+	const fix = (img) => {
+		try {
+			const src = img.getAttribute('src');
+			if (!src) return;
+			const real = realUrl(src);
+			if (!real || real === src) return;
+			img.removeAttribute('srcset');
+			img.setAttribute('src', real);
+		} catch (e) {}
+	};
+	const scan = (root) => { try { root.querySelectorAll('img[src*="' + MARKER + '"]').forEach(fix); } catch (e) {} };
+	const observer = new MutationObserver((mutations) => {
+		for (const m of mutations) {
+			if (m.type === 'attributes') { if (m.target.tagName === 'IMG') fix(m.target); continue; }
+			m.addedNodes.forEach((n) => {
+				if (n.nodeType !== 1) return;
+				if (n.tagName === 'IMG') fix(n);
+				scan(n);
+			});
+		}
+	});
+	observer.observe(document.documentElement || document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+	scan(document);
+	window.__emuIconFixer = { observer: observer, timer: setInterval(() => scan(document), 2000) };
+	return 'installed';
+})()"""
+
+ICON_FIXER_STOP_JS = r"""(() => {
+	const f = window.__emuIconFixer;
+	if (!f) return 'absent';
+	try { f.observer.disconnect(); clearInterval(f.timer); } catch (e) {}
+	delete window.__emuIconFixer;
+	return 'removed';
+})()"""
+
+
+async def _cdp_evaluate(session, ws_url: str, expression: str, timeout: float = 4.0):
+	"""Runs a JS expression in one debugger target and returns its value (None on any failure)."""
+	async with session.ws_connect(ws_url, timeout=timeout, max_msg_size=0) as ws:
+		await ws.send_json({
+			"id": 1,
+			"method": "Runtime.evaluate",
+			"params": {"expression": expression, "returnByValue": True},
+		})
+		while True:
+			message = await asyncio.wait_for(ws.receive_json(), timeout)
+			if message.get("id") == 1:
+				return message.get("result", {}).get("result", {}).get("value")
+
+
+async def _icon_fixer_pass(session, script: str, list_url: str = ICON_FIXER_CDP_LIST_URL) -> dict:
+	"""Evaluates `script` in every matching Steam window; returns {title: result}."""
+	results = {}
+	async with session.get(list_url) as response:
+		tabs = await response.json(content_type=None)
+	for tab in tabs:
+		title = tab.get("title") or ""
+		ws_url = tab.get("webSocketDebuggerUrl")
+		if not ws_url or not title.startswith(ICON_FIXER_TAB_TITLES):
+			continue
+		try:
+			results[title] = await _cdp_evaluate(session, ws_url, script)
+		except asyncio.CancelledError:
+			raise
+		except Exception as e:
+			logger.debug(f"Icon fixer: could not evaluate in '{title}': {e}")
+	return results
+
+
+async def _icon_fixer_loop(list_url: str = ICON_FIXER_CDP_LIST_URL, poll_seconds: float = ICON_FIXER_POLL_SECONDS):
+	try:
+		import aiohttp
+	except ImportError:
+		logger.warning("Icon fixer: aiohttp is not available; in-game menu icons will not be fixed")
+		return
+	reported = set()
+	async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+		while True:
+			try:
+				results = await _icon_fixer_pass(session, ICON_FIXER_JS, list_url)
+				reported &= set(results)  # forget windows that went away so a re-created one is logged again
+				for title, result in results.items():
+					if result == "installed" and title not in reported:
+						reported.add(title)
+						logger.info(f"Icon fixer installed in '{title}'")
+			except asyncio.CancelledError:
+				raise
+			except Exception as e:
+				logger.debug(f"Icon fixer pass failed: {e}")
+			await asyncio.sleep(poll_seconds)
+
+
+async def _icon_fixer_remove():
+	try:
+		import aiohttp
+		async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+			await _icon_fixer_pass(session, ICON_FIXER_STOP_JS)
+	except Exception as e:
+		logger.debug(f"Icon fixer removal failed: {e}")
+
+
 class Plugin:
 	packet_size: int = 1000
 	length: int = 0
 	buffer: str = ""
 	max_concurrent_hashes: int = 2
 	_hash_semaphore = None
+	_icon_fixer_task = None
 	async def start_write_config(self, length, packet_size = 1000) -> None:
 		Plugin.buffer = ""
 		Plugin.length = length
@@ -222,6 +349,7 @@ class Plugin:
 	# Asyncio-compatible long-running code, executed in a task when the plugin is loaded
 	async def _main(self):
 		await Plugin._log_tool_versions(self)
+		Plugin._icon_fixer_task = asyncio.get_event_loop().create_task(_icon_fixer_loop())
 		if not os.path.exists(os.path.join(decky_plugin.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")):
 			with open(os.path.join(decky_plugin.DECKY_PLUGIN_SETTINGS_DIR, "settings.json"), "w") as f:
 				json.dump({
@@ -238,7 +366,15 @@ class Plugin:
 		logger.info(f"[frontend] {message}")
 
 	async def _unload(self):
-		pass
+		task = Plugin._icon_fixer_task
+		Plugin._icon_fixer_task = None
+		if task is not None:
+			task.cancel()
+			try:
+				await task
+			except BaseException:
+				pass
+		await _icon_fixer_remove()
 
 	async def _migration(self):
 		decky_plugin.migrate_settings(

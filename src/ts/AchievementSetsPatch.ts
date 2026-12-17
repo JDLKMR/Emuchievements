@@ -2,6 +2,7 @@ import { callOriginal, findModuleChild, Patch, replacePatch } from "@decky/ui";
 import { EmuchievementsState } from "./hooks/achievementsContext";
 import Logger from "./logger";
 import { backendLog } from "./backendLog";
+import { installIconDomFixer } from "./iconDomFixer";
 import { AllAchievements, SteamAppAchievement } from "./SteamTypes";
 
 /**
@@ -193,25 +194,131 @@ function findServiceNamespace(): any
 	});
 }
 
+const isQueryClient = (value: any): boolean =>
+	!!value && typeof value.getQueryCache === "function" && typeof value.setQueryData === "function";
+
+/**
+ * Steam's ESM client keeps the React Query client as an unexported module variable, and some builds only hand it
+ * to React through <QueryClientProvider client={...}>. Walk the mounted React tree as a last resort.
+ */
+function queryClientFromReactTree(): any
+{
+	const dfl = (window as any).DFL;
+	const docs: Document[] = [];
+	try { const sp = dfl?.findSP?.(); if (sp?.document) docs.push(sp.document); } catch { /* ignore */ }
+	docs.push(document);
+
+	for (const doc of docs)
+	{
+		const roots: Element[] = Array.from(doc.body?.children ?? []);
+		try { roots.push(...Array.from(doc.querySelectorAll?.("#root") ?? [])); } catch { /* ignore */ }
+		for (const element of roots)
+		{
+			const key = Object.keys(element).find(k => k.startsWith("__reactContainer$"));
+			if (!key) continue;
+			const stack: any[] = [(element as any)[key]];
+			let visited = 0;
+			while (stack.length && visited < 300000)
+			{
+				const fiber = stack.pop();
+				visited++;
+				if (!fiber) continue;
+				try
+				{
+					const client = fiber.memoizedProps?.client;
+					if (isQueryClient(client)) return client;
+				}
+				catch { /* ignore */ }
+				if (fiber.sibling) stack.push(fiber.sibling);
+				if (fiber.child) stack.push(fiber.child);
+			}
+		}
+	}
+	return undefined;
+}
+
 function findQueryClient(): any
 {
-	return findModuleChild((m: any) =>
-	{
-		if (typeof m !== "object" || !m) return undefined;
-		for (const prop in m)
+	const dfl = (window as any).DFL;
+	const attempts: [string, () => any][] = [
+		// Webpack-era Steam: the client is an export of some module
+		["module child", () => findModuleChild((m: any) =>
 		{
-			try
+			if (typeof m !== "object" || !m) return undefined;
+			for (const prop in m)
 			{
-				const value = m[prop];
-				if (value && typeof value.getQueryCache === "function" && typeof value.setQueryData === "function")
+				try
 				{
-					return value;
+					const value = m[prop];
+					if (isQueryClient(value)) return value;
 				}
+				catch { /* getter on an unloaded module */ }
 			}
-			catch { /* getter on an unloaded module */ }
+			return undefined;
+		})],
+		// ESM Steam (Decky UI 5): exported or unexported module variable
+		["module export", () => dfl?.findModuleExport?.((value: any) => isQueryClient(value))],
+		["module variable", () => dfl?.findVar?.((value: any) => isQueryClient(value))],
+		["react tree", () => queryClientFromReactTree()],
+	];
+
+	for (const [name, attempt] of attempts)
+	{
+		try
+		{
+			const found = attempt();
+			if (isQueryClient(found))
+			{
+				backendLog(`AchievementSets: query client found via ${name}`);
+				return found;
+			}
 		}
-		return undefined;
-	});
+		catch (err)
+		{
+			logger.error(`Query client lookup (${name}) failed`, err);
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Documents of every Steam UI window: the main gamepad UI, the in-game overlay (where the Steam menu's
+ * Achievements tab lives) and any popups.
+ */
+function collectSteamDocuments(): Document[]
+{
+	const docs = new Set<Document>();
+	const add = (win: any) =>
+	{
+		try
+		{
+			if (win && !win.closed && win.document?.defaultView) docs.add(win.document);
+		}
+		catch { /* window gone */ }
+	};
+	const dfl = (window as any).DFL;
+	try { add(dfl?.findSP?.()); } catch { /* ignore */ }
+
+	const windowStore = dfl?.Router?.WindowStore ?? (window as any).SteamUIStore?.WindowStore;
+	for (const key of ["SteamUIWindows", "OverlayWindows"])
+	{
+		try
+		{
+			const list = windowStore?.[key];
+			if (Array.isArray(list)) list.forEach((instance: any) => add(instance?.BrowserWindow));
+		}
+		catch { /* ignore */ }
+	}
+	try { add(windowStore?.GamepadUIMainWindowInstance?.BrowserWindow); } catch { /* ignore */ }
+
+	try
+	{
+		const manager = (window as any).g_PopupManager;
+		const popups: any[] = manager?.GetPopups?.() ?? [...(manager?.m_mapPopups?.values?.() ?? [])];
+		popups.forEach(popup => add(popup?.m_popup));
+	}
+	catch { /* ignore */ }
+	return [...docs];
 }
 
 /** Swaps the smuggled RetroAchievements badge URLs back into schemas Steam has just cached. */
@@ -306,7 +413,28 @@ export function patchAchievementSets(state: EmuchievementsState): { patch(): Pat
 			];
 
 			activeQueryClient = findQueryClient();
-			const unsubscribe = installIconFixer(activeQueryClient, appId => managed.has(appId));
+			let unsubscribe: (() => void) | undefined = installIconFixer(activeQueryClient, appId => managed.has(appId));
+			// Steam may not have created its query client yet when the plugin loads; retry a few times.
+			const retryTimers: ReturnType<typeof setTimeout>[] = [];
+			if (!activeQueryClient)
+			{
+				[2000, 8000, 20000].forEach(delay => retryTimers.push(setTimeout(() =>
+				{
+					if (activeQueryClient) return;
+					const client = findQueryClient();
+					if (!client) return;
+					activeQueryClient = client;
+					unsubscribe = installIconFixer(client, appId => managed.has(appId));
+					backendLog("AchievementSets: query client found on retry; icon fixer installed");
+				}, delay)));
+			}
+			// Steam's Dec 2026 client renders <img src="/clientassets/achievements/<appid>/<icon>"> straight from the schema,
+			// so also rewrite the smuggled badge URLs in the page itself.
+			const stopDomFixer = installIconDomFixer({
+				marker: ICON_MARKER,
+				getDocuments: collectSteamDocuments,
+				onFirstFix: () => backendLog("AchievementSets: rewrote RetroAchievements icon URLs in the page"),
+			});
 			logger.log("Achievement Sets patch applied");
 			backendLog(`AchievementSets: patch applied (queryClient ${activeQueryClient ? "found" : "NOT found - icons will be wrong"})`);
 
@@ -314,6 +442,8 @@ export function patchAchievementSets(state: EmuchievementsState): { patch(): Pat
 				unpatch()
 				{
 					patches.forEach(p => p.unpatch());
+					retryTimers.forEach(t => clearTimeout(t));
+					try { stopDomFixer(); } catch { /* ignore */ }
 					activeQueryClient = undefined;
 					try { unsubscribe?.(); } catch { /* ignore */ }
 				}
