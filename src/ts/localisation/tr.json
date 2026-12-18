@@ -1,10 +1,6 @@
 {
 	"settingsTitle": "Emuchievements Ayarları",
 	"settingsGeneral": "Genel",
-	"settingsGamePage": "Oyun Sayfasında Göster",
-	"settingsStoreCategory": "Mağaza Kategorisi Simgesi Ekle",
-	"settingsShowAchievementsPrefixes": "Başarım ön eklerini göster",
-	"settingsShowAchievementsPrefixesDescription": "Başarım adlarında [BAŞARILDI] ve [BAŞARISIZ] ön eklerini göster veya gizle. Bazı oyunlarda değişikliklerin etkinleşmesi için Steam Deck'i tamamen yeniden başlatmak gerekebilir.",
 	"settingsRetroAchievements": "Account",
 	"settingsCustomIdsOverrides": "Game IDs",
 	"settingsCustomIdsOverridesSave": "Kaydet",

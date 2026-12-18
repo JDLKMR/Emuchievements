@@ -1,10 +1,6 @@
 {
 	"settingsTitle": "Emusaavutusten Asetukset",
 	"settingsGeneral": "Yleiset",
-	"settingsGamePage": "Näytä pelin sivulla",
-	"settingsStoreCategory": "Lisää Kaupan Kategoriakuvake",
-	"settingsShowAchievementsPrefixes": "Show Achievement Prefixes",
-	"settingsShowAchievementsPrefixesDescription": "Show or hide [ACHIEVED] & [NOT ACHIEVED] prefixes in achievement names.",
 	"settingsRetroAchievements": "Takautuvat Saavutukset",
 	"settingsCustomIdsOverrides": "Game IDs",
 	"settingsCustomIdsOverridesSave": "Save",

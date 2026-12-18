@@ -1,10 +1,6 @@
 {
 	"settingsTitle": "Emuchievements 设置",
 	"settingsGeneral": "A. 概况",
-	"settingsGamePage": "在游戏页面显示",
-	"settingsStoreCategory": "添加商店类别图标",
-	"settingsShowAchievementsPrefixes": "Show Achievement Prefixes",
-	"settingsShowAchievementsPrefixesDescription": "Show or hide [ACHIEVED] & [NOT ACHIEVED] prefixes in achievement names.",
 	"settingsRetroAchievements": "2. 成就",
 	"settingsCustomIdsOverrides": "Game IDs",
 	"settingsCustomIdsOverridesSave": "Save",

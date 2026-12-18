@@ -1,10 +1,6 @@
 {
 	"settingsTitle": "Configuración de Emuchievements",
 	"settingsGeneral": "General",
-	"settingsGamePage": "Mostrar en la página del juego",
-	"settingsStoreCategory": "Añadir icono de categoría de tienda",
-	"settingsShowAchievementsPrefixes": "Show Achievement Prefixes",
-	"settingsShowAchievementsPrefixesDescription": "Show or hide [ACHIEVED] & [NOT ACHIEVED] prefixes in achievement names.",
 	"settingsRetroAchievements": "Account",
 	"settingsCustomIdsOverrides": "Game IDs",
 	"settingsCustomIdsOverridesSave": "Save",

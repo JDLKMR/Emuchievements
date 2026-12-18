@@ -40,12 +40,14 @@ export type CacheData = {
 };
 
 export type GeneralData = {
-	game_page: boolean,
-	store_category: boolean,
-	/**
-	 * Enabled or disable showing prefixes like `[ACHIEVED]` & `[NOT ACHIEVED]`
-	 */
-	show_achieved_state_prefixes: boolean,
+	/** Show the `[LOCKED]` prefix on achievements that have not been unlocked */
+	show_locked_prefix: boolean,
+	/** Show the `[UNLOCKED]` prefix on unlocked achievements */
+	show_unlocked_prefix: boolean,
+	/** Show the `[HARDCORE]` prefix on achievements unlocked in hardcore mode */
+	show_hardcore_prefix: boolean,
+	/** Show the `[CASUAL]` prefix on achievements unlocked in casual (softcore) mode */
+	show_casual_prefix: boolean,
 };
 
 export const CONFIG_VERSION = "1.1.0";
@@ -61,9 +63,10 @@ const DEFAULT_CONFIG: SettingsData = {
 		custom_ids_overrides: {},
 	},
 	general: {
-		game_page: true,
-		store_category: true,
-		show_achieved_state_prefixes: true,
+		show_locked_prefix: true,
+		show_unlocked_prefix: true,
+		show_hardcore_prefix: true,
+		show_casual_prefix: true,
 	},
 };
 
@@ -190,6 +193,31 @@ export class Settings
 			} else
 			{
 				this.data = data;
+
+				// Migrate the older combined prefix toggles into the four individual ones.
+				const general: any = this.data.general ?? (this.data.general = {} as GeneralData);
+				const legacyState = general.show_achieved_state_prefixes;
+				const legacyMode = general.show_hardcore_casual_prefixes;
+				const migrate = (key: keyof GeneralData, legacy: boolean | undefined) =>
+				{
+					if (typeof general[key] !== "boolean")
+					{
+						general[key] = legacy ?? true;
+						needsWrite = true;
+					}
+				};
+				migrate("show_locked_prefix", legacyState);
+				migrate("show_unlocked_prefix", legacyState);
+				migrate("show_hardcore_prefix", legacyMode);
+				migrate("show_casual_prefix", legacyMode);
+				for (const legacyKey of ["show_achieved_state_prefixes", "show_hardcore_casual_prefixes", "game_page", "store_category"])
+				{
+					if (legacyKey in general)
+					{
+						delete general[legacyKey];
+						needsWrite = true;
+					}
+				}
 			}
 		} finally
 		{

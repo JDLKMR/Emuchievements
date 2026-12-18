@@ -1,7 +1,21 @@
 import { SteamAppAchievement } from "./SteamTypes";
 import { GameExtendedAchievementEntityWithUserProgress as Achievement, GameInfoAndUserProgress as Game, GetGameInfoAndUserProgressResponse as GameRaw } from "@retroachievements/api";
 
-function getAchievementTitle(achievement: Achievement, showAchievedStatePrefixes: boolean = true) {
+export type PrefixOptions = {
+	locked: boolean,
+	unlocked: boolean,
+	hardcore: boolean,
+	casual: boolean,
+};
+
+const DEFAULT_PREFIX_OPTIONS: PrefixOptions = {
+	locked: true,
+	unlocked: true,
+	hardcore: true,
+	casual: true,
+};
+
+function getAchievementTitle(achievement: Achievement, prefixes: PrefixOptions = DEFAULT_PREFIX_OPTIONS) {
 	let achievementTitle = '';
 
 	if (!achievement.title) {
@@ -9,15 +23,21 @@ function getAchievementTitle(achievement: Achievement, showAchievedStatePrefixes
 	}
 
 	if (achievement.dateEarnedHardcore) {
-		achievementTitle += "[HARDCORE] ";
+		if (prefixes.hardcore) {
+			achievementTitle += "[HARDCORE] ";
+		}
+	} else if (achievement.dateEarned) {
+		if (prefixes.casual) {
+			achievementTitle += "[CASUAL] ";
+		}
 	}
 
-	if (showAchievedStatePrefixes) {
-		if (achievement.dateEarned) {
-			achievementTitle += "[ACHIEVED] ";
-		} else {
-			achievementTitle += "[NOT ACHIEVED] ";
+	if (achievement.dateEarned) {
+		if (prefixes.unlocked) {
+			achievementTitle += "[UNLOCKED] ";
 		}
+	} else if (prefixes.locked) {
+		achievementTitle += "[LOCKED] ";
 	}
 
 	if (achievement.title.includes("[m]")) {
@@ -26,7 +46,7 @@ function getAchievementTitle(achievement: Achievement, showAchievedStatePrefixes
 
 	achievementTitle += achievement.title
 		.replace("[m]", "")
-		// NOTE: Removes spaces between `[HARDCORE][ACHIEVED] [MISSABLE]`
+		// NOTE: Removes spaces between `[HARDCORE][UNLOCKED] [MISSABLE]` (or `[CASUAL]`, `[LOCKED]`)
 		.replace(/\]\s\[/g, '][');
 
 	return achievementTitle;
@@ -42,7 +62,7 @@ function getAchievementImage(achievement: Achievement) {
 	return `https://media.retroachievements.org/Badge/${badgeName ? badgeName : "0"}_lock.png`
 }
 
-export function retroAchievementToSteamAchievement(achievement: Achievement, game: Game, showPrefixes: boolean): SteamAppAchievement
+export function retroAchievementToSteamAchievement(achievement: Achievement, game: Game, prefixes: PrefixOptions = DEFAULT_PREFIX_OPTIONS): SteamAppAchievement
 {
 	return {
 		bAchieved: !!(achievement.dateEarned),
@@ -65,7 +85,7 @@ export function retroAchievementToSteamAchievement(achievement: Achievement, gam
 				.replace(".", "")
 			: "",
 		strImage: getAchievementImage(achievement),
-		strName: getAchievementTitle(achievement, showPrefixes),
+		strName: getAchievementTitle(achievement, prefixes),
 	};
 }
 

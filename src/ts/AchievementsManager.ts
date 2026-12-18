@@ -526,7 +526,16 @@ export class AchievementManager implements Manager
 			.reduce((result, [_, achievement]) =>
 			{
 				this.logger.debug('Achievement: ', achievement);
-				const steam = retroAchievementToSteamAchievement(achievement, retro.game, this.state.settings.general.show_achieved_state_prefixes);
+				const steam = retroAchievementToSteamAchievement(
+					achievement,
+					retro.game,
+					{
+						locked: this.state.settings.general.show_locked_prefix ?? true,
+						unlocked: this.state.settings.general.show_unlocked_prefix ?? true,
+						hardcore: this.state.settings.general.show_hardcore_prefix ?? true,
+						casual: this.state.settings.general.show_casual_prefix ?? true,
+					},
+				);
 
 				if (result.user.data && result.global.data)
 				{

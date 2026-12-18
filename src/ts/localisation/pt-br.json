@@ -1,10 +1,6 @@
 {
 	"settingsTitle": "Configurações do Emuchievements",
 	"settingsGeneral": "Geral",
-	"settingsGamePage": "Mostrar na página do jogo",
-	"settingsStoreCategory": "Adicionar ícone de categoria da loja",
-	"settingsShowAchievementsPrefixes": "Mostrar prefixos (Desbloqueado/Bloqueado) nas conquistas",
-	"settingsShowAchievementsPrefixesDescription": "Mostrar ou ocultar prefixo [DESBLOQUEADO] & [BLOQUEADO] no nome das conquistas. Em alguns jogos talvez seja necessária uma reinicialização completa do Steam Deck para concluir as mudanças.",
 	"settingsRetroAchievements": "Account",
 	"settingsCustomIdsOverrides": "Nomes personalizados de títulos",
 	"settingsCustomIdsOverridesSave": "Salvar",

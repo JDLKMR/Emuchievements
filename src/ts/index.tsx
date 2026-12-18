@@ -160,7 +160,7 @@ export default definePlugin(function ()
 					if ((this as SteamAppOverview).app_type == 1073741824)
 					{
 						// @ts-ignore
-						if (state.settings.general.store_category && state.managers.achievementManager.isReady((this as SteamAppOverview).appid) && args[0] === StoreCategory.Achievements)
+						if (state.managers.achievementManager.isReady((this as SteamAppOverview).appid) && args[0] === StoreCategory.Achievements)
 						{
 							return true;
 						}
@@ -300,8 +300,7 @@ export default definePlugin(function ()
 				const overview: SteamAppOverview = this?.props?.overview;
 				if (overview?.app_type === 1073741824)
 				{
-					if (state.settings.general.game_page) ret.add("achievements");
-					else ret.delete("achievements");
+					ret.add("achievements");
 				}
 				return ret;
 			});
