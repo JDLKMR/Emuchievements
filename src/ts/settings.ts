@@ -48,6 +48,8 @@ export type GeneralData = {
 	show_hardcore_prefix: boolean,
 	/** Show the `[CASUAL]` prefix on achievements unlocked in casual (softcore) mode */
 	show_casual_prefix: boolean,
+	/** Show the `[MISSABLE]` prefix on achievements RetroAchievements classifies as missable */
+	show_missable_prefix: boolean,
 };
 
 export const CONFIG_VERSION = "1.1.0";
@@ -63,10 +65,11 @@ const DEFAULT_CONFIG: SettingsData = {
 		custom_ids_overrides: {},
 	},
 	general: {
-		show_locked_prefix: true,
-		show_unlocked_prefix: true,
-		show_hardcore_prefix: true,
-		show_casual_prefix: true,
+		show_locked_prefix: false,
+		show_unlocked_prefix: false,
+		show_hardcore_prefix: false,
+		show_casual_prefix: false,
+		show_missable_prefix: false,
 	},
 };
 
@@ -198,11 +201,11 @@ export class Settings
 				const general: any = this.data.general ?? (this.data.general = {} as GeneralData);
 				const legacyState = general.show_achieved_state_prefixes;
 				const legacyMode = general.show_hardcore_casual_prefixes;
-				const migrate = (key: keyof GeneralData, legacy: boolean | undefined) =>
+				const migrate = (key: keyof GeneralData, legacy: boolean | undefined, fallback = true) =>
 				{
 					if (typeof general[key] !== "boolean")
 					{
-						general[key] = legacy ?? true;
+						general[key] = legacy ?? fallback;
 						needsWrite = true;
 					}
 				};
@@ -210,6 +213,7 @@ export class Settings
 				migrate("show_unlocked_prefix", legacyState);
 				migrate("show_hardcore_prefix", legacyMode);
 				migrate("show_casual_prefix", legacyMode);
+				migrate("show_missable_prefix", undefined, false);
 				for (const legacyKey of ["show_achieved_state_prefixes", "show_hardcore_casual_prefixes", "game_page", "store_category"])
 				{
 					if (legacyKey in general)

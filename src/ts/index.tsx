@@ -64,7 +64,18 @@ declare global
 	let collectionStore: CollectionStore;
 }
 
-const AppDetailsSections = findModuleChild((m) =>
+/**
+ * The class that picks which sections a game page shows. Current Steam clients don't export it, so
+ * searching exports alone finds nothing; DFL.findVar also searches module-scoped variables.
+ */
+function findAppDetailsSections(): any
+{
+	const isSectionsClass = (value: any): boolean =>
+		typeof value === 'function' && typeof value.prototype?.GetSections === 'function';
+	return findExportedAppDetailsSections() ?? (window as any).DFL?.findVar?.(isSectionsClass);
+}
+
+const findExportedAppDetailsSections = () => findModuleChild((m) =>
 {
 	if (typeof m !== 'object') return;
 	for (const prop in m)
@@ -124,6 +135,8 @@ export default definePlugin(function ()
 	mountManager.addPatchMount({
 		patch(): Patch
 		{
+			// Current Steam clients don't export this store; the Player service patch covers the game page.
+			if (!Achievements) return { unpatch() { } } as Patch;
 			return replacePatch(
 				Achievements.__proto__,
 				"LoadMyAchievements",
@@ -242,7 +255,9 @@ export default definePlugin(function ()
 				"GetAchievements",
 				args =>
 				{
-					setAchievements(args[0]);
+					// Only apply data already fetched. Fetching from here loops forever for games without
+					// achievements, because every finished fetch calls GetAchievements again.
+					if (state.managers.achievementManager.isReady(args[0])) setAchievements(args[0]);
 				}
 			);
 		}
@@ -295,7 +310,14 @@ export default definePlugin(function ()
 	mountManager.addPatchMount({
 		patch(): Patch
 		{
-			return afterPatch(AppDetailsSections?.prototype, 'GetSections', function(this: any, _: Record<string, unknown>[], ret: Set<string>)
+			const sections = findAppDetailsSections();
+			if (!sections)
+			{
+				backendLog("sections hook: game page sections class NOT found");
+				return { unpatch() { } } as Patch;
+			}
+			backendLog("sections hook: patched GetSections");
+			return afterPatch(sections.prototype, 'GetSections', function(this: any, _: Record<string, unknown>[], ret: Set<string>)
 			{
 				const overview: SteamAppOverview = this?.props?.overview;
 				if (overview?.app_type === 1073741824)

@@ -530,10 +530,11 @@ export class AchievementManager implements Manager
 					achievement,
 					retro.game,
 					{
-						locked: this.state.settings.general.show_locked_prefix ?? true,
-						unlocked: this.state.settings.general.show_unlocked_prefix ?? true,
-						hardcore: this.state.settings.general.show_hardcore_prefix ?? true,
-						casual: this.state.settings.general.show_casual_prefix ?? true,
+						locked: this.state.settings.general.show_locked_prefix ?? false,
+						unlocked: this.state.settings.general.show_unlocked_prefix ?? false,
+						hardcore: this.state.settings.general.show_hardcore_prefix ?? false,
+						casual: this.state.settings.general.show_casual_prefix ?? false,
+						missable: this.state.settings.general.show_missable_prefix ?? false,
 					},
 				);
 

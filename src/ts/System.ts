@@ -1,4 +1,5 @@
 import Logger from "./logger";
+import { backendLog } from "./backendLog";
 import { SteamAppOverview } from "./SteamTypes";
 import { Promise } from "bluebird";
 import { registerForLoginStateChange, waitForServicesInitialized } from "./LibraryInitializer";
@@ -97,7 +98,19 @@ export class MountManager
 
 	async mount()
 	{
-		await Promise.map(this.mounts, async (mount: Mountable | AsyncMountable) => await mount.mount(), { concurrency: 1 });
+		await Promise.map(this.mounts, async (mount: Mountable | AsyncMountable) =>
+		{
+			// One failed step must not stop the others (Bluebird abandons the rest of the queue on error).
+			try
+			{
+				await mount.mount();
+			}
+			catch (err: any)
+			{
+				this.logger.error("Mount failed", err);
+				backendLog(`mount failed: ${err?.message ?? err}`);
+			}
+		}, { concurrency: 1 });
 		this.eventBus.emit({ type: "Mount", createdAt: this.clock.getTimeMs(), mounts: this.mounts });
 	}
 

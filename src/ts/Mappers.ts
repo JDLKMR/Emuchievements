@@ -6,13 +6,15 @@ export type PrefixOptions = {
 	unlocked: boolean,
 	hardcore: boolean,
 	casual: boolean,
+	missable: boolean,
 };
 
 const DEFAULT_PREFIX_OPTIONS: PrefixOptions = {
-	locked: true,
-	unlocked: true,
-	hardcore: true,
-	casual: true,
+	locked: false,
+	unlocked: false,
+	hardcore: false,
+	casual: false,
+	missable: false,
 };
 
 function getAchievementTitle(achievement: Achievement, prefixes: PrefixOptions = DEFAULT_PREFIX_OPTIONS) {
@@ -40,7 +42,9 @@ function getAchievementTitle(achievement: Achievement, prefixes: PrefixOptions =
 		achievementTitle += "[LOCKED] ";
 	}
 
-	if (achievement.title.includes("[m]")) {
+	// `type` comes from the API but is missing from the library's types. Some titles also carry "[m]".
+	const isMissable = (achievement as { type?: string | null }).type === "missable" || achievement.title.includes("[m]");
+	if (prefixes.missable && isMissable) {
 		achievementTitle += "[MISSABLE] ";
 	}
 

@@ -85,7 +85,7 @@ const GeneralSettings: VFC = () =>
 			<PanelSectionRow>
 				<ToggleField
 					label={t("settingsPrefixLocked")}
-					checked={settings.general.show_locked_prefix ?? true}
+					checked={settings.general.show_locked_prefix ?? false}
 					onChange={async (checked) => {
 						settings.general.show_locked_prefix = checked;
 						await settings.writeSettings();
@@ -96,7 +96,7 @@ const GeneralSettings: VFC = () =>
 			<PanelSectionRow>
 				<ToggleField
 					label={t("settingsPrefixUnlocked")}
-					checked={settings.general.show_unlocked_prefix ?? true}
+					checked={settings.general.show_unlocked_prefix ?? false}
 					onChange={async (checked) => {
 						settings.general.show_unlocked_prefix = checked;
 						await settings.writeSettings();
@@ -107,7 +107,7 @@ const GeneralSettings: VFC = () =>
 			<PanelSectionRow>
 				<ToggleField
 					label={t("settingsPrefixHardcore")}
-					checked={settings.general.show_hardcore_prefix ?? true}
+					checked={settings.general.show_hardcore_prefix ?? false}
 					onChange={async (checked) => {
 						settings.general.show_hardcore_prefix = checked;
 						await settings.writeSettings();
@@ -118,9 +118,20 @@ const GeneralSettings: VFC = () =>
 			<PanelSectionRow>
 				<ToggleField
 					label={t("settingsPrefixCasual")}
-					checked={settings.general.show_casual_prefix ?? true}
+					checked={settings.general.show_casual_prefix ?? false}
 					onChange={async (checked) => {
 						settings.general.show_casual_prefix = checked;
+						await settings.writeSettings();
+					}}
+				/>
+			</PanelSectionRow>
+
+			<PanelSectionRow>
+				<ToggleField
+					label={t("settingsPrefixMissable")}
+					checked={settings.general.show_missable_prefix ?? false}
+					onChange={async (checked) => {
+						settings.general.show_missable_prefix = checked;
 						await settings.writeSettings();
 					}}
 				/>
