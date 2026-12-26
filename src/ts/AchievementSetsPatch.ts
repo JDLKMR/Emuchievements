@@ -67,7 +67,7 @@ const decodeIcon = (value?: string): string | undefined =>
 };
 
 /** Stable positive 31-bit key per achievement (Steam keys achievements by number). */
-function keyFor(id: string): number
+export function keyFor(id: string): number
 {
 	let hash = 0x811c9dc5;
 	for (let i = 0; i < id.length; i++)
@@ -401,6 +401,9 @@ export function patchAchievementSets(state: EmuchievementsState): { patch(): Pat
 				return replacePatch(service, method, (args: any[]) =>
 				{
 					const appId = Number(args?.[1]?.appid);
+					// Activity cards report app 0 (see ActivityFeedPatch). Its rarity request can only fail, and Steam
+					// then drops the rarity already on the card, rare glow included. Unanswered, the card keeps its own.
+					if (appId === 0 && method === "GetGlobalAchievementPercentages") return new Promise(() => { });
 					if (!isShortcut(appId)) return callOriginal;
 					return resolve(appId).then(entries => entries ? build(entries) : original.apply(service, args));
 				});

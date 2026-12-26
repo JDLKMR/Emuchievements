@@ -26,6 +26,7 @@ import { checkOnlineStatus, waitForOnline } from "./steam-utils";
 import { EventBus, MountManager } from "./System";
 import { patchAppPage } from "./RoutePatches";
 import { invalidateAchievementQueries, patchAchievementSets } from "./AchievementSetsPatch";
+import { ActivityFeed } from "./ActivityFeedPatch";
 import { backendLog } from "./backendLog";
 import { runInAction } from "mobx";
 import { getTranslateFunc } from "./useTranslations";
@@ -113,6 +114,7 @@ export default definePlugin(function ()
 	const t = getTranslateFunc();
 	const logger = new Logger("Index");
 	const state = new EmuchievementsState();
+	const activityFeed = new ActivityFeed(state);
 	let lifetimeHook: Hook;
 
 	const eventBus = new EventBus();
@@ -240,6 +242,7 @@ export default definePlugin(function ()
 			if (!fetched?.user?.data) return;
 			setAchievements(appid, true);
 			invalidateAchievementQueries(appid);
+			void activityFeed.sync(appid);
 		}
 		catch (err)
 		{
@@ -307,6 +310,9 @@ export default definePlugin(function ()
 		}
 	});
 
+	// Before the sections hook, which asks the feed whether to show the Activity section
+	mountManager.addPatchMount(activityFeed);
+
 	mountManager.addPatchMount({
 		patch(): Patch
 		{
@@ -323,6 +329,9 @@ export default definePlugin(function ()
 				if (overview?.app_type === 1073741824)
 				{
 					ret.add("achievements");
+					// Steam leaves shortcuts without an Activity feed; show it once there are unlocks to list
+					void activityFeed.sync(overview.appid);
+					if (activityFeed.has(overview.appid)) ret.add("activity");
 				}
 				return ret;
 			});

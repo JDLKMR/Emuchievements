@@ -66,6 +66,14 @@ function getAchievementImage(achievement: Achievement) {
 	return `https://media.retroachievements.org/Badge/${badgeName ? badgeName : "0"}_lock.png`
 }
 
+/** RetroAchievements sends UTC times without saying so ("2026-01-31 18:05:00"). Returns Unix seconds. */
+function unlockTime(date?: string | Date | null): number {
+	if (!date) return 0;
+	const iso = String(date).trim().replace(' ', 'T');
+	const ms = Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`);
+	return Number.isNaN(ms) ? 0 : ms / 1000;
+}
+
 export function retroAchievementToSteamAchievement(achievement: Achievement, game: Game, prefixes: PrefixOptions = DEFAULT_PREFIX_OPTIONS): SteamAppAchievement
 {
 	return {
@@ -75,7 +83,7 @@ export function retroAchievementToSteamAchievement(achievement: Achievement, gam
 		flCurrentProgress: ((achievement.dateEarned)) ? 1 : 0,
 		flMaxProgress: 1,
 		flMinProgress: 0,
-		rtUnlocked: achievement.dateEarnedHardcore ? ((new Date(achievement.dateEarnedHardcore).getTime() / 1000) + (new Date(achievement.dateEarnedHardcore).getTimezoneOffset() * 60)) : achievement.dateEarned ? ((new Date(achievement.dateEarned).getTime() / 1000) + (new Date(achievement.dateEarned).getTimezoneOffset() * 60)) : 0,
+		rtUnlocked: unlockTime(achievement.dateEarnedHardcore || achievement.dateEarned),
 		strDescription: (achievement.description) ? achievement.description : "",
 		strID: (achievement.title) ?
 			achievement.title
