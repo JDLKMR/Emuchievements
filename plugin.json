@@ -5,7 +5,7 @@
   "flags": [],
   "publish": {
     "tags": ["EmuDeck", "retroachievements"],
-    "description": "Plugin for viewing RetroAchievements progress. Part of the EmuDeck Project",
+    "description": "A Decky Loader plugin that lets you view RetroAchievements progress using Steam's built-in achievement viewer.",
     "image": "https://opengraph.githubassets.com/1/EmuDeck/Emuchievements"
   }
 }

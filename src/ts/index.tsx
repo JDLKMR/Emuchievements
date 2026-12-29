@@ -27,6 +27,7 @@ import { EventBus, MountManager } from "./System";
 import { patchAppPage } from "./RoutePatches";
 import { invalidateAchievementQueries, patchAchievementSets } from "./AchievementSetsPatch";
 import { ActivityFeed } from "./ActivityFeedPatch";
+import { PostGameSummary } from "./PostGameSummaryPatch";
 import { backendLog } from "./backendLog";
 import { runInAction } from "mobx";
 import { getTranslateFunc } from "./useTranslations";
@@ -115,6 +116,7 @@ export default definePlugin(function ()
 	const logger = new Logger("Index");
 	const state = new EmuchievementsState();
 	const activityFeed = new ActivityFeed(state);
+	const postGameSummary = new PostGameSummary(state);
 	let lifetimeHook: Hook;
 
 	const eventBus = new EventBus();
@@ -243,6 +245,7 @@ export default definePlugin(function ()
 			setAchievements(appid, true);
 			invalidateAchievementQueries(appid);
 			void activityFeed.sync(appid);
+			void postGameSummary.sync(appid);
 		}
 		catch (err)
 		{
@@ -312,6 +315,7 @@ export default definePlugin(function ()
 
 	// Before the sections hook, which asks the feed whether to show the Activity section
 	mountManager.addPatchMount(activityFeed);
+	mountManager.addPatchMount(postGameSummary);
 
 	mountManager.addPatchMount({
 		patch(): Patch
@@ -332,6 +336,9 @@ export default definePlugin(function ()
 					// Steam leaves shortcuts without an Activity feed; show it once there are unlocks to list
 					void activityFeed.sync(overview.appid);
 					if (activityFeed.has(overview.appid)) ret.add("activity");
+					// Steam also leaves the summary off shortcuts; it draws nothing until there are recent unlocks
+					ret.add("postgamesummary");
+					void postGameSummary.sync(overview.appid);
 				}
 				return ret;
 			});

@@ -1,7 +1,7 @@
 {
 	"name": "emuchievements",
-	"version": "2.1.8",
-	"description": "Plugin for viewing RetroAchievements progress. Part of the EmuDeck Project",
+	"version": "2.1.9",
+	"description": "A Decky Loader plugin that lets you view RetroAchievements progress using Steam's built-in achievement viewer.",
 	"scripts": {
 		"build": "shx rm -rf dist && rollup -c",
 		"dev": "shx rm -rf dist && RELEASE_TYPE=development rollup -c",
